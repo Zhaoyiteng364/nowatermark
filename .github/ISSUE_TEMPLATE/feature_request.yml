@@ -1,0 +1,42 @@
+name: ✨ 功能建议
+description: 想要的新功能或体验改进
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        说明你想要什么、为什么需要。范围外的需求（例如图集下载、付费接口、自动化批量）也会记录，但不一定实现。
+  - type: textarea
+    id: what
+    attributes:
+      label: 想加什么
+      placeholder: 例如：记住上次选择的画质档位
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么需要
+      placeholder: 目前的痛点是什么
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及范围
+      options:
+        - 解析 / 链接识别
+        - 画质档位
+        - 下载与相册写入
+        - 界面与交互
+        - 构建 / 工程结构
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案（可选）
+    validations:
+      required: false

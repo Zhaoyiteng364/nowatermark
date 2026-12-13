@@ -1,8 +1,15 @@
 # 抖音无水印下载（NoWatermark）
 
+简体中文 | [English](README_EN.md)
+
 一个只有一页的 Android 小工具：**粘贴抖音分享链接 → 解析出无水印直链 → 选择画质 → 下载进相册**。
 
 自用项目，不联网上报、不申请存储权限、不依赖任何第三方付费接口。
+
+## 下载
+
+到 [Releases](https://github.com/Zhaoyiteng364/nowatermark/releases) 页面取最新的 `app-debug.apk`（Android 10 及以上）。
+这是用默认调试密钥签名的 debug 包，可以直接安装；也可以按下面的命令自行编译。
 
 ## 功能
 

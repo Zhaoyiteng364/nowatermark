@@ -1,0 +1,68 @@
+name: 🐞 Bug 报告
+description: 解析失败、下载中断、界面异常、崩溃等问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把下面几项填全，否则很难复现。
+        注意：请勿粘贴你的登录 Cookie、账号凭证或任何令牌。
+  - type: input
+    id: app-version
+    attributes:
+      label: App 版本
+      description: 设置页 / 安装包文件名，或 commit 短哈希
+      placeholder: 例如 app-debug.apk (b8e134b)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: 例如 vivo X100 / Android 17，或模拟器 Pixel 7 API 36
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出问题的环节
+      options:
+        - 粘贴链接后解析失败
+        - 解析成功但画质档位不全 / 标错
+        - 预览播放不出来
+        - 下载中断或失败
+        - 下载成功但相册里找不到
+        - 界面 / 崩溃 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 粘贴链接 ...
+        2. 点解析 ...
+        3. 选 720P 下载 ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图（可选）
+      description: 可用 `adb logcat -s NoWatermark` 过滤，或直接贴截图
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已经确认链接本身能在抖音 App 里正常播放
+          required: true
