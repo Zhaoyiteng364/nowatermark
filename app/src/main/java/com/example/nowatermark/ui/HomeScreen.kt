@@ -1,0 +1,456 @@
+package com.example.nowatermark.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.nowatermark.data.DouyinParser
+import com.example.nowatermark.data.HistoryStore
+import com.example.nowatermark.data.Http
+import com.example.nowatermark.data.VideoDownloader
+import com.example.nowatermark.data.VideoInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val parser = remember { DouyinParser() }
+    val downloader = remember { VideoDownloader() }
+
+    var input by remember { mutableStateOf("") }
+    var parsing by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf<VideoInfo?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
+    var history by remember { mutableStateOf(HistoryStore.load(context)) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var webTask by remember { mutableStateOf<String?>(null) }
+    var qualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
+    var chosen by remember { mutableIntStateOf(0) }
+
+    fun startParse() {
+        val text = input.trim()
+        if (text.isEmpty()) {
+            error = "先把抖音的分享链接粘进来"
+            return
+        }
+        if (DIRECT_MP4.matches(text)) {
+            error = null
+            progress = 0
+            info = VideoInfo(
+                awemeId = System.currentTimeMillis().toString(),
+                title = "直链视频",
+                author = "直链",
+                durationMs = 0L,
+                coverUrl = null,
+                playUrl = text,
+            )
+            return
+        }
+        scope.launch {
+            parsing = true
+            error = null
+            info = null
+            progress = 0
+            // 1. 先试免签名的页面解析：抖音哪天放开了就直接走这条，最快
+            val fast = runCatching { parser.parse(text) }.getOrNull()
+            if (fast != null) {
+                info = fast
+                parsing = false
+                return@launch
+            }
+            // 2. 拿作品 ID，交给官方播放页那个 WebView 去取无水印直链
+            val id = awemeIdOf(text) ?: runCatching { parser.resolveId(text) }.getOrNull()
+            if (id == null) {
+                error = "没从这段文字里认出抖音链接。在抖音里点「分享 → 复制链接」，整段粘进来。"
+                parsing = false
+                return@launch
+            }
+            webTask = id
+        }
+    }
+
+    fun onGrabResult(result: GrabResult?) {
+        webTask = null
+        parsing = false
+        if (result == null) {
+            error = "这次没取到视频地址，稍后重试一次。"
+            return
+        }
+        qualities = result.qualities
+        chosen = 0
+        info = VideoInfo(
+            awemeId = awemeIdOf(input) ?: System.currentTimeMillis().toString(),
+            title = result.title,
+            author = result.author,
+            durationMs = 0L,
+            coverUrl = null,
+            playUrl = result.qualities.firstOrNull()?.url.orEmpty(),
+        )
+    }
+
+    fun startDownload(target: VideoInfo) {
+        if (downloading) return
+        val url = qualities.getOrNull(chosen)?.url ?: target.playUrl
+        scope.launch {
+            downloading = true
+            progress = 0
+            error = null
+            runCatching { downloader.download(context, target.copy(playUrl = url)) { p -> progress = p } }
+                .onSuccess { fileName ->
+                    val entry = HistoryStore.Entry(
+                        awemeId = target.awemeId,
+                        title = target.title,
+                        author = target.author,
+                        coverUrl = target.coverUrl,
+                        fileName = fileName,
+                        time = System.currentTimeMillis(),
+                    )
+                    history = HistoryStore.add(context, entry)
+                    toast = "已保存到相册 Movies/NoWatermark"
+                }
+                .onFailure { error = it.message ?: "下载失败，稍后再试" }
+            downloading = false
+        }
+    }
+
+    LaunchedEffect(toast) {
+        toast?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            toast = null
+        }
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("抖音无水印下载") }) },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "在抖音里点「分享 → 复制链接」，把整段文字粘到下面。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("分享链接或分享文本") },
+                minLines = 3,
+                maxLines = 6,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { startParse() },
+                    enabled = !parsing && !downloading,
+                ) {
+                    Text(if (parsing) "解析中…" else "解析")
+                }
+                TextButton(
+                    onClick = {
+                        input = ""
+                        info = null
+                        error = null
+                        progress = 0
+                    },
+                    enabled = !parsing && !downloading,
+                ) {
+                    Text("清空")
+                }
+            }
+
+            error?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            webTask?.let { id ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "正在打开抖音官方播放页提取直链，大约 3–10 秒…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        DouyinWebGrabber(awemeId = id) { result ->
+                            onGrabResult(result)
+                        }
+                    }
+                }
+            }
+
+            info?.let { video ->
+                VideoCard(
+                    video = video,
+                    downloading = downloading,
+                    progress = progress,
+                    qualities = qualities,
+                    chosen = chosen,
+                    onChoose = { chosen = it },
+                    onDownload = { startDownload(video) },
+                )
+            }
+
+            if (history.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+                Text("最近下载", style = MaterialTheme.typography.titleSmall)
+                history.forEach { item ->
+                    HistoryRow(
+                        title = item.title,
+                        author = item.author,
+                        time = item.time,
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoCard(
+    video: VideoInfo,
+    downloading: Boolean,
+    progress: Int,
+    qualities: List<QualityOption>,
+    chosen: Int,
+    onChoose: (Int) -> Unit,
+    onDownload: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row {
+                CoverImage(
+                    url = video.coverUrl,
+                    modifier = Modifier
+                        .size(width = 90.dp, height = 120.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = video.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "@${video.author}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "时长 ${formatDuration(video.durationMs)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (qualities.isNotEmpty()) {
+                Text(
+                    text = "下载画质",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    qualities.forEachIndexed { index, option ->
+                        FilterChip(
+                            selected = index == chosen,
+                            onClick = { if (!downloading) onChoose(index) },
+                            label = {
+                                Column {
+                                    Text(option.label, style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        text = option.detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (downloading) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "正在下载 $progress%",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
+                    Text("下载到相册")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverImage(url: String?, modifier: Modifier = Modifier) {
+    val bitmap = rememberRemoteBitmap(url)
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = null,
+            modifier = modifier,
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        Spacer(
+            modifier = modifier.then(
+                Modifier
+                    .height(120.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun rememberRemoteBitmap(url: String?): Bitmap? {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = url) {
+        value = if (url.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", Http.MOBILE_UA)
+                        .header("Referer", "https://www.douyin.com/")
+                        .build()
+                    Http.client.newCall(request).execute().use { response ->
+                        response.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+    return bitmap
+}
+
+@Composable
+private fun HistoryRow(title: String, author: String, time: Long) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "@$author",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(time)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private val DIRECT_MP4 = Regex(
+    """^https?://\S*(\.mp4|mime_type=video_mp4)\S*$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun awemeIdOf(text: String): String? =
+    Regex("""(?:video|note)/(\d{6,})""").find(text)?.groupValues?.get(1)
+        ?: Regex("""modal_id=(\d{6,})""").find(text)?.groupValues?.get(1)
+        ?: Regex("""(\d{15,})""").find(text)?.value
+
+private fun formatDuration(ms: Long): String {
+    if (ms <= 0) return "--:--"
+    val totalSeconds = ms / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%d:%02d".format(minutes, seconds)
+}
