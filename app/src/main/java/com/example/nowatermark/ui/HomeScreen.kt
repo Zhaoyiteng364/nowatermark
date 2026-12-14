@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -84,8 +85,8 @@ fun HomeScreen() {
     var images by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
     var imageDone by remember { mutableIntStateOf(0) }
 
-    fun startParse() {
-        val text = input.trim()
+    fun startParse(textOverride: String? = null) {
+        val text = (textOverride ?: input).trim()
         if (text.isEmpty()) {
             error = "先把抖音的分享链接粘进来"
             return
@@ -130,6 +131,7 @@ fun HomeScreen() {
     }
 
     fun onGrabResult(result: GrabResult?) {
+        val resolvedId = webTask
         webTask = null
         parsing = false
         if (result == null) {
@@ -141,7 +143,7 @@ fun HomeScreen() {
         images = result.images
         imageDone = 0
         info = VideoInfo(
-            awemeId = awemeIdOf(input) ?: System.currentTimeMillis().toString(),
+            awemeId = awemeIdOf(input) ?: resolvedId ?: System.currentTimeMillis().toString(),
             title = result.title,
             author = result.author,
             durationMs = 0L,
@@ -180,6 +182,8 @@ fun HomeScreen() {
                                     if (result.videos > 0) append(" · ${result.videos} 张 Live Photo")
                                 },
                                 time = System.currentTimeMillis(),
+                                kind = if (result.videos > 0) HistoryStore.KIND_LIVE else HistoryStore.KIND_IMAGES,
+                                link = input.trim(),
                             ),
                         )
                         val base = buildString {
@@ -211,6 +215,8 @@ fun HomeScreen() {
                         coverUrl = target.coverUrl,
                         fileName = fileName,
                         time = System.currentTimeMillis(),
+                        kind = HistoryStore.KIND_VIDEO,
+                        link = input.trim(),
                     )
                     history = HistoryStore.add(context, entry)
                     toast = "已保存到相册 Movies/NoWatermark"
@@ -315,12 +321,41 @@ fun HomeScreen() {
 
             if (history.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(top = 8.dp))
-                Text("最近下载", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "最近下载",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { history = HistoryStore.clear(context) },
+                        enabled = !parsing && !downloading,
+                    ) {
+                        Text("清空记录")
+                    }
+                }
                 history.forEach { item ->
                     HistoryRow(
-                        title = item.title,
-                        author = item.author,
-                        time = item.time,
+                        entry = item,
+                        enabled = !parsing && !downloading,
+                        onClick = {
+                            if (looksLikeFetchableLink(item.link)) {
+                                input = item.link
+                                info = null
+                                error = null
+                                progress = 0
+                                qualities = emptyList()
+                                images = emptyList()
+                                imageDone = 0
+                                startParse(item.link)
+                            } else {
+                                error = "这条记录是旧版本存的，没留下链接。重新在抖音复制一次分享文本粘进来吧。"
+                            }
+                        },
+                        onDelete = { history = HistoryStore.remove(context, item.awemeId) },
                     )
                 }
                 Spacer(Modifier.height(24.dp))
@@ -538,31 +573,60 @@ private fun rememberRemoteBitmap(url: String?): Bitmap? {
 }
 
 @Composable
-private fun HistoryRow(title: String, author: String, time: Long) {
+private fun HistoryRow(
+    entry: HistoryStore.Entry,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val accent = when (entry.kind) {
+        HistoryStore.KIND_LIVE -> MaterialTheme.colorScheme.tertiary
+        HistoryStore.KIND_IMAGES -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondary
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = entry.kind,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(accent.copy(alpha = 0.12f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(entry.time)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = title,
+                text = entry.title,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "@$author",
+                text = "@${entry.author} · ${entry.fileName}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(time)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        TextButton(onClick = onDelete, enabled = enabled) {
+            Text("删除", style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
@@ -570,6 +634,13 @@ private val DIRECT_MP4 = Regex(
     """^https?://\S*(\.mp4|mime_type=video_mp4)\S*$""",
     RegexOption.IGNORE_CASE,
 )
+
+/** 这条历史记录里存的链接还能不能重新解析（旧版本只存了时间戳当 id，那种就取不回来）。 */
+private fun looksLikeFetchableLink(link: String): Boolean {
+    if (link.isBlank()) return false
+    if (DIRECT_MP4.matches(link.trim())) return true
+    return Regex("""\d{15,}""").containsMatchIn(link)
+}
 
 private fun awemeIdOf(text: String): String? =
     Regex("""(?:video|note)/(\d{6,})""").find(text)?.groupValues?.get(1)

@@ -12,10 +12,13 @@ A personal-use project. No telemetry, no storage permission required, no paid th
 - Automatically fills in the video title and author
 - **Videos**: multiple quality options — `Original` / `1080P` / `720P` / `540P`, each labelled with its real resolution and file size
 - **Image posts / galleries**: saves every original image in one go, with a 3-thumbnail preview and a per-image "x of N" progress line
-- **Live photos**: images that carry a `video` field are packaged into a single **Motion Photo** (Google's
-  still-plus-motion format, the Android counterpart of an iPhone Live Photo) — one `.jpg` that plays when tapped
+- **Live photos**: images that carry a `video` field get packaged with their short clip so the gallery can play
+  it on tap — vivo/iQOO get the system's own paired `jpg` + same-name `mp4`, everything else gets a single-file
+  Google **Motion Photo**
 - Saves to the gallery under `Movies/NoWatermark` (videos) and `Pictures/NoWatermark` (images) via `MediaStore`, so `WRITE_EXTERNAL_STORAGE` is not needed
-- Keeps the last 10 download records (metadata only, no files)
+- **Recent downloads**: each row is tagged with its type (`Video` / `Gallery` / `Live photo`); tapping a row
+  re-parses its original link so it can be fetched again, and every row has a Delete action plus a Clear-all
+  button. Keeps the last 10 records (metadata only, no files)
 - Shows download progress; a failed image is retried up to three times and does not abort the rest of the batch
 
 <img src="docs/screenshot.png" width="320" alt="Main screen" />
@@ -52,7 +55,15 @@ Image posts use the same pipeline; the player page just has no `<video>`, and th
 - The screen switches to a three-thumbnail preview plus "Save all N images", writing one file per image
   into `Pictures/NoWatermark` as `douyin_author_01_videoId.jpg`.
 
-Live photos become a **Motion Photo** (Google's still-plus-motion spec, Android's answer to Live Photo):
+Live photos then take one of two routes, chosen by device:
+
+**vivo / iQOO** recognise a live photo as a `jpg` plus an `mp4` with the same name in the same folder, linked by
+an identical `live_photo` value in MediaStore, with a camera-private trailer (`streaminfo` … `cameralbum!` + id)
+after the JPEG. On those devices the 566-byte trailer template is re-attached with a freshly generated id, the
+clip is written next to the still under the same name, and both MediaStore rows are stamped with that id
+(verified on a real vivo X100 running OriginOS: the gallery shows it as a motion photo and plays on press).
+
+**Everything else** becomes a **Motion Photo** (Google's still-plus-motion spec, Android's answer to Live Photo):
 
 - The JPEG gets an APP1 segment right after its SOI marker, holding XMP that declares
   `GCamera:MotionPhoto="1"` plus a `Container:Directory` with two items (the primary `image/jpeg` and a

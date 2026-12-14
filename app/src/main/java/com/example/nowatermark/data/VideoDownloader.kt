@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 /** 图集保存结果：成功几张图、几张动图（短视频）、失败几项。 */
 data class ImageSaveResult(val saved: Int, val failed: Int, val videos: Int = 0)
@@ -87,18 +88,43 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
                 downloadToFile(url, temp, {})
                 val name = buildImageFileName(awemeId, author, index, images.size, ext)
 
-                // 动图优先打包成动态照片：一个 JPEG 里既能看到图，也能长按/播放动画
+                // 动图：vivo 用「同名 jpg + mp4」的成对结构，其它机器用谷歌的动态照片（单文件）
                 if (!videoUrl.isNullOrBlank() && !isWebp) {
                     val vTemp = File(context.cacheDir, "live_${awemeId}_$index.mp4")
                     val motionTemp = File(context.cacheDir, "motion_${awemeId}_$index.jpg")
                     try {
                         downloadToFile(videoUrl, vTemp, {})
-                        if (MotionPhoto.build(temp, vTemp, motionTemp)) {
-                            saveToGallery(context, motionTemp, name, "image/jpeg", imagesUri, "Pictures/NoWatermark", motionPhoto = true)
+                        var packaged = false
+                        if (VivoLivePhoto.isVivoDevice()) {
+                            val id = VivoLivePhoto.newId()
+                            if (VivoLivePhoto.build(context, temp, motionTemp, id)) {
+                                val imageUri = saveToGallery(
+                                    context, motionTemp, name, "image/jpeg",
+                                    imagesUri, "Pictures/NoWatermark",
+                                )
+                                val sidecar = name.substringBeforeLast('.') + ".mp4"
+                                val videoUri = runCatching {
+                                    saveToGallery(
+                                        context, vTemp, sidecar, "video/mp4",
+                                        videosUri, "Pictures/NoWatermark",
+                                    )
+                                }.getOrNull()
+                                markLivePhoto(context, imageUri, videoUri, id)
+                                packaged = true
+                            }
+                        } else if (MotionPhoto.build(temp, vTemp, motionTemp)) {
+                            val imageUri = saveToGallery(
+                                context, motionTemp, name, "image/jpeg",
+                                imagesUri, "Pictures/NoWatermark",
+                            )
+                            markLivePhoto(context, imageUri, null, VivoLivePhoto.newId())
+                            packaged = true
+                        }
+                        if (packaged) {
                             saved++
                             motionPhotos++
                         } else {
-                            // 合成失败：图片照常存，视频单独存一份
+                            // 打包失败：图片照常存，视频单独存一份
                             saveToGallery(context, temp, name, mime, imagesUri, "Pictures/NoWatermark")
                             saved++
                             saveToGallery(
@@ -160,15 +186,12 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
         mime: String,
         collection: android.net.Uri,
         relativePath: String,
-        motionPhoto: Boolean = false,
-    ) {
+    ): android.net.Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
-            // 动态照片不需要（也没法）手工打标记：Android 14+ 的 MediaStore 会自己解析
-            // JPEG 里的 XMP（GCamera:MotionPhoto），解析到就当成动态照片展示。
         }
         val uri = context.contentResolver.insert(collection, values)
             ?: throw IOException("相册写入失败，可能是系统拒绝了 MediaStore 请求。")
@@ -183,6 +206,25 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         context.contentResolver.update(uri, values, null, null)
+        return uri
+    }
+
+    /**
+     * 给「图片 + 同名 mp4」打同一个 live_photo id。
+     *
+     * 这个字段是 vivo / 部分 OEM 在 MediaStore 里加的一列（不是 AOSP 的公开字段），
+     * 相册看到图片和视频两条记录的 id 相同、又同目录同名，就当成动态照片。
+     * 写入失败（比如系统不认这一列）不影响图片已经存进相册，直接忽略即可。
+     */
+    private fun markLivePhoto(
+        context: Context,
+        imageUri: android.net.Uri?,
+        videoUri: android.net.Uri?,
+        id: String,
+    ) {
+        val values = ContentValues().apply { put("live_photo", id) }
+        runCatching { imageUri?.let { context.contentResolver.update(it, values, null, null) } }
+        runCatching { videoUri?.let { context.contentResolver.update(it, values, null, null) } }
     }
 
     private fun downloadToFile(url: String, target: File, onProgress: (Int) -> Unit) {

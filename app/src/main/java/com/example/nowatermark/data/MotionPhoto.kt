@@ -57,9 +57,17 @@ object MotionPhoto {
         | <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
         |  <rdf:Description rdf:about=""
         |    xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"
+        |    xmlns:VCamera="http://ns.vivo.com/photos/1.0/camera/"
         |    GCamera:MotionPhoto="1"
         |    GCamera:MotionPhotoVersion="1"
-        |    GCamera:MotionPhotoPresentationTimestampUs="0">
+        |    GCamera:MotionPhotoPresentationTimestampUs="0"
+        |    GCamera:MicroVideo="1"
+        |    GCamera:MicroVideoVersion="1"
+        |    GCamera:MicroVideoOffset="$videoLength"
+        |    GCamera:MicroVideoPresentationTimestampUs="0"
+        |    VCamera:MotionPhoto="1"
+        |    VCamera:MotionPhotoVersion="1"
+        |    VCamera:MotionPhotoPresentationTimestampUs="0">
         |   <Container:Directory xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/">
         |    <rdf:Seq>
         |     <rdf:li rdf:parseType="Resource">
