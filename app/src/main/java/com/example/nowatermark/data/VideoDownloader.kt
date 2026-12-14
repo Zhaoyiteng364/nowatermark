@@ -3,14 +3,15 @@ package com.example.nowatermark.data
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
+import com.example.nowatermark.ui.ImageItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
 
-/** 图集保存结果：成功几张、失败几张。 */
-data class ImageSaveResult(val saved: Int, val failed: Int)
+/** 图集保存结果：成功几张图、几张动图（短视频）、失败几项。 */
+data class ImageSaveResult(val saved: Int, val failed: Int, val videos: Int = 0)
 
 /**
  * 下载到缓存目录，再通过 MediaStore 落进相册的 Movies/NoWatermark。
@@ -54,8 +55,8 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
     }
 
     /**
-     * 图文 / 图集：逐张下载原图并写入相册 Pictures/NoWatermark。
-     * 不打包 zip，直接在系统相册里按张出现，方便挑图。
+     * 图文 / 图集：逐张下载原图并写入相册 Pictures/NoWatermark；
+     * 动图（实况图）额外把对应的短视频写进 Movies/NoWatermark。
      * 单张失败只跳过该张（会重试），不影响其余，返回值里带上成功/失败张数。
      */
     suspend fun downloadImages(
@@ -63,53 +64,85 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
         awemeId: String,
         title: String,
         author: String,
-        urls: List<String>,
+        images: List<ImageItem>,
         onProgress: (done: Int, total: Int) -> Unit,
     ): ImageSaveResult = withContext(Dispatchers.IO) {
         var saved = 0
         var failed = 0
+        var videos = 0
         var lastError: Exception? = null
-        onProgress(0, urls.size)
-        urls.forEachIndexed { index, url ->
+        var lastErrorIsVideo = false
+        onProgress(0, images.size)
+        images.forEachIndexed { index, item ->
+            val url = item.url
             val isWebp = url.substringBefore('?').endsWith(".webp", ignoreCase = true)
             val ext = if (isWebp) "webp" else "jpg"
             val mime = if (isWebp) "image/webp" else "image/jpeg"
             val temp = File(context.cacheDir, "img_${awemeId}_$index.$ext")
             try {
                 downloadToFile(url, temp, {})
-                val name = buildImageFileName(awemeId, author, index, urls.size, ext)
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                    put(MediaStore.Images.Media.MIME_TYPE, mime)
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/NoWatermark")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val collection =
-                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                val uri = context.contentResolver.insert(collection, values)
-                    ?: throw IOException("相册写入失败，可能是系统拒绝了 MediaStore 请求。")
-                try {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        temp.inputStream().use { it.copyTo(out, DEFAULT_BUFFER_SIZE) }
-                    } ?: throw IOException("打开相册输出流失败。")
-                } catch (e: Exception) {
-                    context.contentResolver.delete(uri, null, null)
-                    throw e
-                }
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                context.contentResolver.update(uri, values, null, null)
+                val name = buildImageFileName(awemeId, author, index, images.size, ext)
+                saveToGallery(context, temp, name, mime, MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Pictures/NoWatermark")
                 saved++
-                onProgress(saved, urls.size)
             } catch (e: Exception) {
                 failed++
                 lastError = e
+                lastErrorIsVideo = false
             } finally {
                 temp.delete()
             }
+
+            // 动图：同一序号对应一段短视频，图存成功后跟着存
+            val videoUrl = item.videoUrl
+            if (!videoUrl.isNullOrBlank()) {
+                val vTemp = File(context.cacheDir, "live_${awemeId}_$index.mp4")
+                try {
+                    downloadToFile(videoUrl, vTemp, {})
+                    val vName = buildImageFileName(awemeId, author, index, images.size, "mp4")
+                    saveToGallery(context, vTemp, vName, "video/mp4", MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Movies/NoWatermark")
+                    videos++
+                } catch (e: Exception) {
+                    failed++
+                    lastError = e
+                    lastErrorIsVideo = true
+                } finally {
+                    vTemp.delete()
+                }
+            }
+            onProgress(saved, images.size)
         }
         if (saved == 0) throw lastError ?: IOException("图片下载失败，稍后再试。")
-        ImageSaveResult(saved = saved, failed = failed)
+        ImageSaveResult(saved = saved, failed = failed, videos = videos)
+    }
+
+    /** 把缓存里的临时文件写进 MediaStore（图片或视频），失败时删掉半成品。 */
+    private fun saveToGallery(
+        context: Context,
+        temp: File,
+        displayName: String,
+        mime: String,
+        collection: android.net.Uri,
+        relativePath: String,
+    ) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = context.contentResolver.insert(collection, values)
+            ?: throw IOException("相册写入失败，可能是系统拒绝了 MediaStore 请求。")
+        try {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                temp.inputStream().use { it.copyTo(out, DEFAULT_BUFFER_SIZE) }
+            } ?: throw IOException("打开相册输出流失败。")
+        } catch (e: Exception) {
+            context.contentResolver.delete(uri, null, null)
+            throw e
+        }
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        context.contentResolver.update(uri, values, null, null)
     }
 
     private fun downloadToFile(url: String, target: File, onProgress: (Int) -> Unit) {

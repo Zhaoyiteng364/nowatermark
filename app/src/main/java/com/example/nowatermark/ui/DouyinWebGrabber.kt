@@ -37,12 +37,15 @@ data class QualityOption(
     val url: String,
 )
 
-/** 图集里的一张原图。 */
+/** 图集里的一张原图；动图（实况图）会额外带一条短视频地址。 */
 data class ImageItem(
     val url: String,
     val width: Int,
     val height: Int,
-)
+    val videoUrl: String? = null,
+) {
+    val isLivePhoto: Boolean get() = !videoUrl.isNullOrBlank()
+}
 
 data class GrabResult(
     val title: String,
@@ -259,9 +262,31 @@ private fun parseImages(jsonText: String): List<ImageItem> {
         if (!seen.add(url)) continue
         val w = img.optInt("width", img.optInt("image_width", 0))
         val h = img.optInt("height", img.optInt("image_height", 0))
-        out += ImageItem(url, w, h)
+        out += ImageItem(url, w, h, livePhotoUrl(img))
     }
     return out
+}
+
+/**
+ * 动图（实况图）的短视频地址。
+ * 结构不固定：图片项里可能挂 video.play_addr，也可能挂在 video.bit_rate[] 里，
+ * 甚至只有 video 自身的 url_list，所以逐个位置退让取第一条能用的 http 地址。
+ */
+private fun livePhotoUrl(img: JSONObject): String? {
+    val video = img.optJSONObject("video") ?: return null
+    fun fromAddr(addr: JSONObject?): String? = addr?.optJSONArray("url_list")?.let { list ->
+        (0 until list.length()).map { list.optString(it) }.firstOrNull { it.startsWith("http") }
+    }
+    fromAddr(video.optJSONObject("play_addr"))?.let { return it }
+    fromAddr(video)?.let { return it }
+    val bitRates = video.optJSONArray("bit_rate")
+    if (bitRates != null) {
+        val best = (0 until bitRates.length())
+            .mapNotNull { bitRates.optJSONObject(it)?.optJSONObject("play_addr") }
+            .maxByOrNull { it.optLong("data_size") }
+        fromAddr(best)?.let { return it }
+    }
+    return null
 }
 
 private fun isJpeg(url: String): Boolean {

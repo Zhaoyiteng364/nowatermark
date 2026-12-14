@@ -163,7 +163,7 @@ fun HomeScreen() {
                         awemeId = target.awemeId,
                         title = target.title,
                         author = target.author,
-                        urls = images.map { it.url },
+                        images = images,
                         onProgress = { done, _ -> imageDone = done },
                     )
                 }
@@ -179,10 +179,14 @@ fun HomeScreen() {
                                 time = System.currentTimeMillis(),
                             ),
                         )
+                        val base = buildString {
+                            append("已保存 ${result.saved} 张图片")
+                            if (result.videos > 0) append("、${result.videos} 段动图")
+                        }
                         toast = if (result.failed > 0) {
-                            "已保存 ${result.saved} 张，${result.failed} 张没下来（网络波动，可再点一次补）"
+                            "$base，${result.failed} 项没下来（网络波动，可再点一次补）"
                         } else {
-                            "已保存 ${result.saved} 张图片到相册 Pictures/NoWatermark"
+                            "$base 到相册"
                         }
                     }
                     .onFailure { error = it.message ?: "图片下载失败，稍后再试" }
@@ -366,6 +370,14 @@ private fun VideoCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val liveCount = images.count { it.isLivePhoto }
+                        if (liveCount > 0) {
+                            Text(
+                                text = "其中 $liveCount 张是动图，会连短视频一起保存",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     } else {
                         Text(
                             text = "时长 ${formatDuration(video.durationMs)}",
