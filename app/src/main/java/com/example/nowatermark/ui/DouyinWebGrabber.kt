@@ -37,10 +37,18 @@ data class QualityOption(
     val url: String,
 )
 
+/** 图集里的一张原图。 */
+data class ImageItem(
+    val url: String,
+    val width: Int,
+    val height: Int,
+)
+
 data class GrabResult(
     val title: String,
     val author: String,
     val qualities: List<QualityOption>,
+    val images: List<ImageItem> = emptyList(),
 )
 
 /**
@@ -122,6 +130,7 @@ fun DouyinWebGrabber(
         var pageSrc = ""
         var nick = ""
         var desc = ""
+        var images: List<ImageItem> = emptyList()
         while (!finished && System.currentTimeMillis() < deadline) {
             val raw = webView?.let { runCatching { evalJs(it, script) }.getOrNull() }
             val payload = raw
@@ -133,6 +142,11 @@ fun DouyinWebGrabber(
                 if (nick.isBlank()) nick = payload.optString("nick")
                 if (desc.isBlank()) desc = payload.optString("desc")
             }
+            // 图集没有 <video>，一旦从 detail 里读到 images[] 就可以收工
+            if (images.isEmpty() && detailJson != null) {
+                images = parseImages(detailJson!!)
+            }
+            if (images.isNotEmpty()) break
             // 直链和清晰度列表都到手（或列表确认拿不到）就可以收工
             if (pageSrc.isNotEmpty() && (detailJson != null || System.currentTimeMillis() > deadline - 8_000)) {
                 break
@@ -140,6 +154,17 @@ fun DouyinWebGrabber(
             delay(700)
         }
         finished = true
+        if (images.isNotEmpty()) {
+            onResult(
+                GrabResult(
+                    title = desc.ifBlank { "抖音图文" },
+                    author = nick.ifBlank { "抖音" },
+                    qualities = emptyList(),
+                    images = images,
+                ),
+            )
+            return@LaunchedEffect
+        }
         if (pageSrc.isEmpty()) {
             onResult(null)
             return@LaunchedEffect
@@ -203,6 +228,45 @@ private fun mirrorRequest(request: WebResourceRequest): Triple<Int, String, Map<
         Log.d("WebGrabber", "mirror failed ${e.message}")
         null
     }
+}
+
+/**
+ * 图文 / 图集作品的原图列表。
+ * detail 里的 images[] 每项各带一组地址：url_list 是原图（无平台水印），
+ * download_url_list 是带「抖音号」角标的下载版，所以优先 url_list。
+ */
+private fun parseImages(jsonText: String): List<ImageItem> {
+    val detail = runCatching { JSONObject(jsonText).optJSONObject("aweme_detail") }.getOrNull()
+        ?: return emptyList()
+    val arr = detail.optJSONArray("images") ?: return emptyList()
+    val out = mutableListOf<ImageItem>()
+    val seen = mutableSetOf<String>()
+    for (i in 0 until arr.length()) {
+        val img = arr.optJSONObject(i) ?: continue
+        val clean = mutableListOf<String>()
+        val watermarked = mutableListOf<String>()
+        img.optJSONArray("url_list")?.let { list ->
+            for (j in 0 until list.length()) clean += list.optString(j)
+        }
+        img.optJSONArray("download_url_list")?.let { list ->
+            for (j in 0 until list.length()) watermarked += list.optString(j)
+        }
+        // 同一张图 url_list 里给了 webp 和 jpeg 两份，优先 jpeg（体积更大、兼容性最好）
+        val url = clean.firstOrNull { it.startsWith("http") && isJpeg(it) }
+            ?: clean.firstOrNull { it.startsWith("http") }
+            ?: watermarked.firstOrNull { it.startsWith("http") }
+            ?: continue
+        if (!seen.add(url)) continue
+        val w = img.optInt("width", img.optInt("image_width", 0))
+        val h = img.optInt("height", img.optInt("image_height", 0))
+        out += ImageItem(url, w, h)
+    }
+    return out
+}
+
+private fun isJpeg(url: String): Boolean {
+    val path = url.substringBefore('?').lowercase()
+    return path.endsWith(".jpeg") || path.endsWith(".jpg")
 }
 
 /**

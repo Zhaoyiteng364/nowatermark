@@ -8,12 +8,13 @@ A personal-use project. No telemetry, no storage permission required, no paid th
 
 ## Features
 
-- Paste share text or a link (`v.douyin.com` short link, `www.douyin.com/video/{id}`, or a bare video ID)
+- Paste share text or a link (`v.douyin.com` short link, `www.douyin.com/video/{id}`, `/note/{id}`, or a bare video ID)
 - Automatically fills in the video title and author
-- Multiple quality options: `Original` / `1080P` / `720P` / `540P`, each labelled with its real resolution and file size
-- Saves to the gallery under `Movies/NoWatermark/` via `MediaStore`, so `WRITE_EXTERNAL_STORAGE` is not needed
+- **Videos**: multiple quality options — `Original` / `1080P` / `720P` / `540P`, each labelled with its real resolution and file size
+- **Image posts / galleries**: saves every original image in one go, with a 3-thumbnail preview and a per-image "x of N" progress line
+- Saves to the gallery under `Movies/NoWatermark` (videos) and `Pictures/NoWatermark` (images) via `MediaStore`, so `WRITE_EXTERNAL_STORAGE` is not needed
 - Keeps the last 10 download records (metadata only, no files)
-- Shows download progress
+- Shows download progress; a failed image is retried up to three times and does not abort the rest of the batch
 
 <img src="docs/screenshot.png" width="320" alt="Main screen" />
 
@@ -36,6 +37,15 @@ JavaScript; the app cannot reproduce them. So instead of signing requests in nat
    response body, and hands it back to the page together with the original response headers (the CORS headers
    especially), so the page keeps working while the app also gets every quality tier.
 3. OkHttp downloads the selected tier into `cacheDir`, then `MediaStore` publishes it to the gallery.
+
+Image posts use the same pipeline; the player page just has no `<video>`, and the data lives in
+`aweme_detail.images[]`:
+
+- Each image carries two URL lists: `url_list` holds the clean originals, while `download_url_list`
+  holds the watermarked variant with a baked-in "Douyin ID: xxx" badge — so only `url_list` is used,
+  preferring the jpeg copy when both webp and jpeg are offered.
+- The screen switches to a three-thumbnail preview plus "Save all N images", writing one file per image
+  into `Pictures/NoWatermark` as `douyin_author_01_videoId.jpg`.
 
 Key details:
 

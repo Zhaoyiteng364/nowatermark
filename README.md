@@ -13,12 +13,13 @@
 
 ## 功能
 
-- 粘贴分享文本或链接（`v.douyin.com` 短链、`www.douyin.com/video/{id}` 长链、纯作品 ID 都行）
+- 粘贴分享文本或链接（`v.douyin.com` 短链、`www.douyin.com/video/{id}`、`/note/{id}` 长链、纯作品 ID 都行）
 - 自动带出作品标题与作者
-- 多档画质可选：`原画` / `1080P` / `720P` / `540P`，每档标注真实分辨率与文件体积
-- 下载写入相册 `Movies/NoWatermark/`，走 `MediaStore`，不需要 `WRITE_EXTERNAL_STORAGE` 权限
+- **视频**：多档画质可选，`原画` / `1080P` / `720P` / `540P`，每档标注真实分辨率与文件体积
+- **图文 / 图集**：一次保存全部原图，界面给出前 3 张缩略图预览，逐张显示「第 x/N 张」
+- 下载写入相册 `Movies/NoWatermark`（视频）与 `Pictures/NoWatermark`（图片），走 `MediaStore`，不需要 `WRITE_EXTERNAL_STORAGE` 权限
 - 保留最近 10 条下载记录（只存元数据，不存文件）
-- 显示下载进度
+- 显示下载进度；单张图片失败会自动重试三次，剩余失败不影响其他张
 
 <img src="docs/screenshot.png" width="320" alt="主界面" />
 
@@ -29,6 +30,11 @@
 1. 打开抖音开放平台的嵌入播放页 `open.douyin.com/player/video?vid={作品ID}`。这个页面不需要登录、不弹滑块，`<video>` 上挂着一条干净的 CDN 直链（无水印）。
 2. 该页面自己会去请求 `aweme/v1/web/aweme/detail`，返回体里带着全部码率的 `bit_rate[]`（含每档的 `play_addr`）。在 `shouldInterceptRequest` 里把这次请求抄一遍，读到响应体后连同原始响应头（尤其是 CORS 头）一起回给页面，页面照常运行，同时我们拿到了多档画质。
 3. 用 OkHttp 按档位下载到 `cacheDir`，再通过 `MediaStore` 落进相册。
+
+图集（图文作品）走的是同一条链路，只是页面没有 `<video>`，数据全在 `aweme_detail.images[]` 里：
+
+- 每张图有两个地址列表：`url_list` 是原图，`download_url_list` 是带「抖音号：xxx」角标的水印版，所以只取 `url_list`，并在可选的 webp / jpeg 里优先 jpeg。
+- 界面换成前 3 张缩略图预览 + 「保存全部 N 张」，逐张写 `Pictures/NoWatermark`，命名 `抖音_作者_01_作品ID.jpg`。
 
 关键点：
 - 回给 WebView 的响应必须带上原始 `Access-Control-Allow-Origin` 等头，否则跨域请求会被浏览器拦掉，页面拿不到数据、视频也就播不出来。

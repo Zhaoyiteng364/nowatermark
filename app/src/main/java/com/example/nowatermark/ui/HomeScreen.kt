@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +81,8 @@ fun HomeScreen() {
     var webTask by remember { mutableStateOf<String?>(null) }
     var qualities by remember { mutableStateOf<List<QualityOption>>(emptyList()) }
     var chosen by remember { mutableIntStateOf(0) }
+    var images by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
+    var imageDone by remember { mutableIntStateOf(0) }
 
     fun startParse() {
         val text = input.trim()
@@ -103,10 +107,13 @@ fun HomeScreen() {
             parsing = true
             error = null
             info = null
+            images = emptyList()
+            imageDone = 0
             progress = 0
             // 1. 先试免签名的页面解析：抖音哪天放开了就直接走这条，最快
             val fast = runCatching { parser.parse(text) }.getOrNull()
             if (fast != null) {
+                qualities = emptyList()
                 info = fast
                 parsing = false
                 return@launch
@@ -131,6 +138,8 @@ fun HomeScreen() {
         }
         qualities = result.qualities
         chosen = 0
+        images = result.images
+        imageDone = 0
         info = VideoInfo(
             awemeId = awemeIdOf(input) ?: System.currentTimeMillis().toString(),
             title = result.title,
@@ -143,6 +152,44 @@ fun HomeScreen() {
 
     fun startDownload(target: VideoInfo) {
         if (downloading) return
+        if (images.isNotEmpty()) {
+            scope.launch {
+                downloading = true
+                imageDone = 0
+                error = null
+                runCatching {
+                    downloader.downloadImages(
+                        context = context,
+                        awemeId = target.awemeId,
+                        title = target.title,
+                        author = target.author,
+                        urls = images.map { it.url },
+                        onProgress = { done, _ -> imageDone = done },
+                    )
+                }
+                    .onSuccess { result ->
+                        history = HistoryStore.add(
+                            context,
+                            HistoryStore.Entry(
+                                awemeId = target.awemeId,
+                                title = target.title,
+                                author = target.author,
+                                coverUrl = target.coverUrl,
+                                fileName = "${result.saved} 张图片",
+                                time = System.currentTimeMillis(),
+                            ),
+                        )
+                        toast = if (result.failed > 0) {
+                            "已保存 ${result.saved} 张，${result.failed} 张没下来（网络波动，可再点一次补）"
+                        } else {
+                            "已保存 ${result.saved} 张图片到相册 Pictures/NoWatermark"
+                        }
+                    }
+                    .onFailure { error = it.message ?: "图片下载失败，稍后再试" }
+                downloading = false
+            }
+            return
+        }
         val url = qualities.getOrNull(chosen)?.url ?: target.playUrl
         scope.launch {
             downloading = true
@@ -252,6 +299,8 @@ fun HomeScreen() {
                     progress = progress,
                     qualities = qualities,
                     chosen = chosen,
+                    images = images,
+                    imageDone = imageDone,
                     onChoose = { chosen = it },
                     onDownload = { startDownload(video) },
                 )
@@ -280,9 +329,12 @@ private fun VideoCard(
     progress: Int,
     qualities: List<QualityOption>,
     chosen: Int,
+    images: List<ImageItem>,
+    imageDone: Int,
     onChoose: (Int) -> Unit,
     onDownload: () -> Unit,
 ) {
+    val imageMode = images.isNotEmpty()
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -290,7 +342,7 @@ private fun VideoCard(
         ) {
             Row {
                 CoverImage(
-                    url = video.coverUrl,
+                    url = video.coverUrl ?: images.firstOrNull()?.url,
                     modifier = Modifier
                         .size(width = 90.dp, height = 120.dp)
                         .clip(RoundedCornerShape(8.dp)),
@@ -308,15 +360,51 @@ private fun VideoCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (imageMode) {
+                        Text(
+                            text = "图文 · 共 ${images.size} 张原图",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text = "时长 ${formatDuration(video.durationMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (imageMode) {
+                Text("图片预览", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    images.take(3).forEach { image ->
+                        ImagePreview(
+                            url = image.url,
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
+                    }
+                    repeat((3 - images.size.coerceAtMost(3)).coerceAtLeast(0)) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (images.size > 3) {
                     Text(
-                        text = "时长 ${formatDuration(video.durationMs)}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "另外 ${images.size - 3} 张同样会一起保存",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            if (qualities.isNotEmpty()) {
+            if (!imageMode && qualities.isNotEmpty()) {
                 Text(
                     text = "下载画质",
                     style = MaterialTheme.typography.labelLarge,
@@ -347,17 +435,28 @@ private fun VideoCard(
             }
 
             if (downloading) {
-                LinearProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "正在下载 $progress%",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                if (imageMode) {
+                    LinearProgressIndicator(
+                        progress = { if (images.isEmpty()) 0f else imageDone.toFloat() / images.size },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "正在保存 第 $imageDone/${images.size} 张",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { progress / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "正在下载 $progress%",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             } else {
                 Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
-                    Text("下载到相册")
+                    Text(if (imageMode) "保存全部 ${images.size} 张图片" else "下载到相册")
                 }
             }
         }
@@ -382,6 +481,21 @@ private fun CoverImage(url: String?, modifier: Modifier = Modifier) {
                     .clip(RoundedCornerShape(8.dp)),
             ),
         )
+    }
+}
+
+@Composable
+private fun ImagePreview(url: String, modifier: Modifier = Modifier) {
+    val bitmap = rememberRemoteBitmap(url)
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = null,
+            modifier = modifier,
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        Spacer(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant))
     }
 }
 
