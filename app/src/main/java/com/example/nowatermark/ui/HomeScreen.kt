@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.nowatermark.BuildConfig
 import com.example.nowatermark.data.DouyinParser
 import com.example.nowatermark.data.HistoryStore
 import com.example.nowatermark.data.Http
@@ -234,7 +235,19 @@ fun HomeScreen() {
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("抖音无水印下载") }) },
+        topBar = {
+            TopAppBar(title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("抖音无水印下载")
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            })
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
