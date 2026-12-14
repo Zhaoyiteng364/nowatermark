@@ -177,14 +177,14 @@ fun HomeScreen() {
                                 coverUrl = target.coverUrl,
                                 fileName = buildString {
                                     append("${result.saved} 张图片")
-                                    if (result.videos > 0) append(" · ${result.videos} 段动图")
+                                    if (result.videos > 0) append(" · ${result.videos} 张 Live Photo")
                                 },
                                 time = System.currentTimeMillis(),
                             ),
                         )
                         val base = buildString {
                             append("已保存 ${result.saved} 张图片")
-                            if (result.videos > 0) append("、${result.videos} 段动图")
+                            if (result.videos > 0) append("，其中 ${result.videos} 张是 Live Photo")
                         }
                         toast = if (result.failed > 0) {
                             "$base，${result.failed} 项没下来（网络波动，可再点一次补）"
@@ -376,7 +376,7 @@ private fun VideoCard(
                         val liveCount = images.count { it.isLivePhoto }
                         if (liveCount > 0) {
                             Text(
-                                text = "其中 $liveCount 张是动图，会连短视频一起保存",
+                                text = "其中 $liveCount 张是动图，会合成 Live Photo（单张动态照片）保存",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )

@@ -56,7 +56,8 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
 
     /**
      * 图文 / 图集：逐张下载原图并写入相册 Pictures/NoWatermark；
-     * 动图（实况图）额外把对应的短视频写进 Movies/NoWatermark。
+     * 动图（实况图）会和对应的短视频合成「动态照片」（Motion Photo）存成一张 JPEG，
+     * 合成失败（比如原图是 webp、或视频有问题）时退回成「图片 + 独立 mp4」。
      * 单张失败只跳过该张（会重试），不影响其余，返回值里带上成功/失败张数。
      */
     suspend fun downloadImages(
@@ -69,50 +70,86 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
     ): ImageSaveResult = withContext(Dispatchers.IO) {
         var saved = 0
         var failed = 0
-        var videos = 0
+        var motionPhotos = 0
         var lastError: Exception? = null
-        var lastErrorIsVideo = false
         onProgress(0, images.size)
+        val imagesUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val videosUri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
         images.forEachIndexed { index, item ->
             val url = item.url
             val isWebp = url.substringBefore('?').endsWith(".webp", ignoreCase = true)
             val ext = if (isWebp) "webp" else "jpg"
             val mime = if (isWebp) "image/webp" else "image/jpeg"
             val temp = File(context.cacheDir, "img_${awemeId}_$index.$ext")
+            val videoUrl = item.videoUrl
             try {
                 downloadToFile(url, temp, {})
                 val name = buildImageFileName(awemeId, author, index, images.size, ext)
-                saveToGallery(context, temp, name, mime, MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Pictures/NoWatermark")
-                saved++
+
+                // 动图优先打包成动态照片：一个 JPEG 里既能看到图，也能长按/播放动画
+                if (!videoUrl.isNullOrBlank() && !isWebp) {
+                    val vTemp = File(context.cacheDir, "live_${awemeId}_$index.mp4")
+                    val motionTemp = File(context.cacheDir, "motion_${awemeId}_$index.jpg")
+                    try {
+                        downloadToFile(videoUrl, vTemp, {})
+                        if (MotionPhoto.build(temp, vTemp, motionTemp)) {
+                            saveToGallery(context, motionTemp, name, "image/jpeg", imagesUri, "Pictures/NoWatermark", motionPhoto = true)
+                            saved++
+                            motionPhotos++
+                        } else {
+                            // 合成失败：图片照常存，视频单独存一份
+                            saveToGallery(context, temp, name, mime, imagesUri, "Pictures/NoWatermark")
+                            saved++
+                            saveToGallery(
+                                context, vTemp,
+                                buildImageFileName(awemeId, author, index, images.size, "mp4"),
+                                "video/mp4", videosUri, "Movies/NoWatermark",
+                            )
+                        }
+                    } catch (e: Exception) {
+                        failed++
+                        lastError = e
+                        // 视频没拿到时至少把图存下来
+                        runCatching {
+                            saveToGallery(context, temp, name, mime, imagesUri, "Pictures/NoWatermark")
+                            saved++
+                        }
+                    } finally {
+                        vTemp.delete()
+                        motionTemp.delete()
+                    }
+                } else {
+                    saveToGallery(context, temp, name, mime, imagesUri, "Pictures/NoWatermark")
+                    saved++
+                    // 原图是 webp 的动图：没法塞进 JPEG，视频单独存
+                    if (!videoUrl.isNullOrBlank()) {
+                        val vTemp = File(context.cacheDir, "live_${awemeId}_$index.mp4")
+                        try {
+                            downloadToFile(videoUrl, vTemp, {})
+                            saveToGallery(
+                                context, vTemp,
+                                buildImageFileName(awemeId, author, index, images.size, "mp4"),
+                                "video/mp4", videosUri, "Movies/NoWatermark",
+                            )
+                        } catch (e: Exception) {
+                            failed++
+                            lastError = e
+                        } finally {
+                            vTemp.delete()
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 failed++
                 lastError = e
-                lastErrorIsVideo = false
             } finally {
                 temp.delete()
-            }
-
-            // 动图：同一序号对应一段短视频，图存成功后跟着存
-            val videoUrl = item.videoUrl
-            if (!videoUrl.isNullOrBlank()) {
-                val vTemp = File(context.cacheDir, "live_${awemeId}_$index.mp4")
-                try {
-                    downloadToFile(videoUrl, vTemp, {})
-                    val vName = buildImageFileName(awemeId, author, index, images.size, "mp4")
-                    saveToGallery(context, vTemp, vName, "video/mp4", MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Movies/NoWatermark")
-                    videos++
-                } catch (e: Exception) {
-                    failed++
-                    lastError = e
-                    lastErrorIsVideo = true
-                } finally {
-                    vTemp.delete()
-                }
             }
             onProgress(saved, images.size)
         }
         if (saved == 0) throw lastError ?: IOException("图片下载失败，稍后再试。")
-        ImageSaveResult(saved = saved, failed = failed, videos = videos)
+        ImageSaveResult(saved = saved, failed = failed, videos = motionPhotos)
     }
 
     /** 把缓存里的临时文件写进 MediaStore（图片或视频），失败时删掉半成品。 */
@@ -123,12 +160,15 @@ class VideoDownloader(private val client: okhttp3.OkHttpClient = Http.client) {
         mime: String,
         collection: android.net.Uri,
         relativePath: String,
+        motionPhoto: Boolean = false,
     ) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
+            // 动态照片不需要（也没法）手工打标记：Android 14+ 的 MediaStore 会自己解析
+            // JPEG 里的 XMP（GCamera:MotionPhoto），解析到就当成动态照片展示。
         }
         val uri = context.contentResolver.insert(collection, values)
             ?: throw IOException("相册写入失败，可能是系统拒绝了 MediaStore 请求。")

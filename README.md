@@ -17,7 +17,7 @@
 - 自动带出作品标题与作者
 - **视频**：多档画质可选，`原画` / `1080P` / `720P` / `540P`，每档标注真实分辨率与文件体积
 - **图文 / 图集**：一次保存全部原图，界面给出前 3 张缩略图预览，逐张显示「第 x/N 张」
-- **动图（实况图）**：图集里带 `video` 的那几张，会把对应的 1–3 秒短视频一起存下来，图片进 `Pictures/NoWatermark`、视频进 `Movies/NoWatermark`
+- **动图（实况图）**：图集里带 `video` 的那几张，会把「原图 + 1–3 秒短视频」合成一张**动态照片**（Motion Photo，安卓版的 Live Photo），只落盘一个 `.jpg`，相册里点一下就能播
 - 下载写入相册 `Movies/NoWatermark`（视频）与 `Pictures/NoWatermark`（图片），走 `MediaStore`，不需要 `WRITE_EXTERNAL_STORAGE` 权限
 - 保留最近 10 条下载记录（只存元数据，不存文件）
 - 显示下载进度；单张图片失败会自动重试三次，剩余失败不影响其他张
@@ -36,7 +36,14 @@
 
 - 每张图有两个地址列表：`url_list` 是原图，`download_url_list` 是带「抖音号：xxx」角标的水印版，所以只取 `url_list`，并在可选的 webp / jpeg 里优先 jpeg。
 - 动图（实况图）在同一项的 `video` 里带一段短视频。字段位置不稳定，这里依次尝试 `video.play_addr`、`video` 自身的 `url_list`、`video.bit_rate[]` 里体积最大那条，实测拿到的是 720×960、约 2 秒、无水印的 mp4。
-- 界面换成前 3 张缩略图预览 + 「保存全部 N 张」，逐张写 `Pictures/NoWatermark`，命名 `抖音_作者_01_作品ID.jpg`；动图对应的短视频同序号写 `Movies/NoWatermark`，命名 `抖音_作者_01_作品ID.mp4`。
+- 界面换成前 3 张缩略图预览 + 「保存全部 N 张」，逐张写 `Pictures/NoWatermark`，命名 `抖音_作者_01_作品ID.jpg`。
+
+动图走的是 **Motion Photo**（Google 的「动态照片」规范，也就是安卓上的 Live Photo）：
+
+- 合成方式：在 JPEG 的 SOI 之后插一段 APP1 段，里面写 XMP，标注 `GCamera:MotionPhoto="1"` 和 `Container:Directory`（主图 + `video/mp4` 两个 Item，并写明视频字节数），然后把整段 mp4 原样追加到 JPEG 数据末尾。
+- 结果就是一个 `.jpg`：相册按普通照片显示，点「动态」/长按就能播那 1–3 秒视频。Android 14 及以上的系统相册、Google 相机会读这个 XMP 标记。
+- 前提是原图必须是 JPEG（webp 塞不进 XMP 声明的主图格式）。图集里确实遇到 webp 时，退回成「图片 + 独立 mp4」，视频进 `Movies/NoWatermark`，不会丢数据。
+- 落盘前先把图片和视频都下载完整，因为 XMP 里的视频长度是写死的，没法边下边写。
 
 关键点：
 - 回给 WebView 的响应必须带上原始 `Access-Control-Allow-Origin` 等头，否则跨域请求会被浏览器拦掉，页面拿不到数据、视频也就播不出来。

@@ -12,7 +12,8 @@ A personal-use project. No telemetry, no storage permission required, no paid th
 - Automatically fills in the video title and author
 - **Videos**: multiple quality options — `Original` / `1080P` / `720P` / `540P`, each labelled with its real resolution and file size
 - **Image posts / galleries**: saves every original image in one go, with a 3-thumbnail preview and a per-image "x of N" progress line
-- **Live photos**: images that carry a `video` field also save their 1–3 second clip — stills go to `Pictures/NoWatermark`, clips to `Movies/NoWatermark`
+- **Live photos**: images that carry a `video` field are packaged into a single **Motion Photo** (Google's
+  still-plus-motion format, the Android counterpart of an iPhone Live Photo) — one `.jpg` that plays when tapped
 - Saves to the gallery under `Movies/NoWatermark` (videos) and `Pictures/NoWatermark` (images) via `MediaStore`, so `WRITE_EXTERNAL_STORAGE` is not needed
 - Keeps the last 10 download records (metadata only, no files)
 - Shows download progress; a failed image is retried up to three times and does not abort the rest of the batch
@@ -49,8 +50,20 @@ Image posts use the same pipeline; the player page just has no `<video>`, and th
   `video.play_addr`, `video.url_list`, then the largest entry of `video.bit_rate[]`; the verified result is a
   720×960, ~2 second mp4 without any watermark.
 - The screen switches to a three-thumbnail preview plus "Save all N images", writing one file per image
-  into `Pictures/NoWatermark` as `douyin_author_01_videoId.jpg`; a live photo's clip is written with the same
-  index into `Movies/NoWatermark` as `douyin_author_01_videoId.mp4`.
+  into `Pictures/NoWatermark` as `douyin_author_01_videoId.jpg`.
+
+Live photos become a **Motion Photo** (Google's still-plus-motion spec, Android's answer to Live Photo):
+
+- The JPEG gets an APP1 segment right after its SOI marker, holding XMP that declares
+  `GCamera:MotionPhoto="1"` plus a `Container:Directory` with two items (the primary `image/jpeg` and a
+  `video/mp4` item whose byte length is written out). The complete mp4 is then appended after the JPEG data.
+- The result is one `.jpg`: galleries show it as a normal photo, and tapping "Motion" (or long-pressing)
+  plays the 1–3 second clip. Android 14+ system galleries and Google Photos read this XMP marker.
+- The still must be a JPEG, since the XMP declares the primary item's MIME type. When Douyin only offers a
+  webp still, the app falls back to "image + separate mp4" (clip goes to `Movies/NoWatermark`) instead of
+  losing the clip.
+- Image and clip are both downloaded first: the video length inside the XMP is fixed, so the package cannot
+  be streamed while downloading.
 
 Key details:
 
