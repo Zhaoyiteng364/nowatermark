@@ -175,7 +175,10 @@ fun HomeScreen() {
                                 title = target.title,
                                 author = target.author,
                                 coverUrl = target.coverUrl,
-                                fileName = "${result.saved} 张图片",
+                                fileName = buildString {
+                                    append("${result.saved} 张图片")
+                                    if (result.videos > 0) append(" · ${result.videos} 段动图")
+                                },
                                 time = System.currentTimeMillis(),
                             ),
                         )

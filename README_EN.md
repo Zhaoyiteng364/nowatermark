@@ -12,6 +12,7 @@ A personal-use project. No telemetry, no storage permission required, no paid th
 - Automatically fills in the video title and author
 - **Videos**: multiple quality options — `Original` / `1080P` / `720P` / `540P`, each labelled with its real resolution and file size
 - **Image posts / galleries**: saves every original image in one go, with a 3-thumbnail preview and a per-image "x of N" progress line
+- **Live photos**: images that carry a `video` field also save their 1–3 second clip — stills go to `Pictures/NoWatermark`, clips to `Movies/NoWatermark`
 - Saves to the gallery under `Movies/NoWatermark` (videos) and `Pictures/NoWatermark` (images) via `MediaStore`, so `WRITE_EXTERNAL_STORAGE` is not needed
 - Keeps the last 10 download records (metadata only, no files)
 - Shows download progress; a failed image is retried up to three times and does not abort the rest of the batch
@@ -44,8 +45,12 @@ Image posts use the same pipeline; the player page just has no `<video>`, and th
 - Each image carries two URL lists: `url_list` holds the clean originals, while `download_url_list`
   holds the watermarked variant with a baked-in "Douyin ID: xxx" badge — so only `url_list` is used,
   preferring the jpeg copy when both webp and jpeg are offered.
+- Live photos expose a short clip in the same item's `video` field. Its location varies, so the parser tries
+  `video.play_addr`, `video.url_list`, then the largest entry of `video.bit_rate[]`; the verified result is a
+  720×960, ~2 second mp4 without any watermark.
 - The screen switches to a three-thumbnail preview plus "Save all N images", writing one file per image
-  into `Pictures/NoWatermark` as `douyin_author_01_videoId.jpg`.
+  into `Pictures/NoWatermark` as `douyin_author_01_videoId.jpg`; a live photo's clip is written with the same
+  index into `Movies/NoWatermark` as `douyin_author_01_videoId.mp4`.
 
 Key details:
 
