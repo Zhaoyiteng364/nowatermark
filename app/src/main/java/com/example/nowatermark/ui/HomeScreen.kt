@@ -637,9 +637,18 @@ private val DIRECT_MP4 = Regex(
 
 /** 这条历史记录里存的链接还能不能重新解析（旧版本只存了时间戳当 id，那种就取不回来）。 */
 private fun looksLikeFetchableLink(link: String): Boolean {
-    if (link.isBlank()) return false
-    if (DIRECT_MP4.matches(link.trim())) return true
-    return Regex("""\d{15,}""").containsMatchIn(link)
+    val text = link.trim()
+    if (text.isEmpty()) return false
+    if (DIRECT_MP4.matches(text)) return true
+    // 短链（v.douyin.com）本身不带作品 ID，但完全可以重新解析
+    if (Regex("""https?://[^\s]*douyin\.com/[^\s]*""", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+        // 老记录里那种 https://www.douyin.com/video/1797…（13 位时间戳）不算数，真作品 ID 是 19 位
+        if (Regex("""douyin\.com/(?:video|note)/\d{1,14}(?!\d)""", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            return false
+        }
+        return true
+    }
+    return Regex("""\d{15,}""").containsMatchIn(text)
 }
 
 private fun awemeIdOf(text: String): String? =
