@@ -7,4 +7,6 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- 应用图标自适应背景：深紫黑，和前台图形的高亮色呼应 -->
+    <color name="ic_launcher_background">#FF15111F</color>
 </resources>
