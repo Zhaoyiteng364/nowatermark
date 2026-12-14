@@ -116,14 +116,17 @@ object MotionPhoto {
      */
     private fun addLiveBox(mp4: ByteArray): ByteArray? {
         val moov = findBox(mp4, 0, mp4.size, "moov") ?: return null
+        val moovStart = moov.first
         val moovEnd = moov.second
         val delta = LPEX_BOX.size
         val shifted = ByteArray(mp4.size + delta)
         System.arraycopy(mp4, 0, shifted, 0, moovEnd)
         System.arraycopy(LPEX_BOX, 0, shifted, moovEnd, delta)
         System.arraycopy(mp4, moovEnd, shifted, moovEnd + delta, mp4.size - moovEnd)
-        // moov 内部的 box 位置没变（lpex 插在 moov 末尾之后），可以按原偏移直接改
-        patchChunkOffsets(shifted, moov.first, moovEnd, moovEnd, delta)
+        // lpex 插在 moov 内部末尾，moov 自身要跟着变长（OPPO 实拍样本就是这么放的）
+        writeInt(shifted, moovStart, readInt(mp4, moovStart) + delta)
+        // moov 内部各 box 的位置没变，可以按原偏移直接改
+        patchChunkOffsets(shifted, moovStart + 8, moovEnd, moovEnd, delta)
         return shifted
     }
 
