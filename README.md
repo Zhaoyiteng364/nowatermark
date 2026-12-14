@@ -45,7 +45,11 @@
 **其它机型**：走 **Motion Photo**（Google 的「动态照片」规范，安卓上的 Live Photo）：
 
 - 合成方式：在 JPEG 的 SOI 之后插一段 APP1 段，里面写 XMP，标注 `GCamera:MotionPhoto="1"` 和 `Container:Directory`（主图 + `video/mp4` 两个 Item，并写明视频字节数），然后把整段 mp4 原样追加到 JPEG 数据末尾。
-- 结果就是一个 `.jpg`：相册按普通照片显示，点「动态」/长按就能播那 1–3 秒视频。Android 14 及以上的系统相册、Google 相机会读这个 XMP 标记。
+- 同一段 XMP 里还同时写了各家私有命名空间的字段，一份文件就能被多个相册认：
+  - OPPO / 一加 / 真我（ColorOS）：`OpCamera` 命名空间（`http://ns.oplus.com/photos/1.0/camera/`）的 `OLivePhotoVersion="2"`、`VideoLength`（视频字节数）、`MotionPhotoPrimaryPresentationTimestampUs`；
+  - 小米（HyperOS）：旧 MicroVideo 规范的 `MicroVideo="1"` / `MicroVideoOffset`；
+  - Google 系：`GCamera:MotionPhoto` + `Container:Directory`。
+- 结果就是一个 `.jpg`：相册按普通照片显示，点「动态」/长按就能播那 1–3 秒视频。Google 相机会把它显示成带 **Motion** 按钮的动态照片（模拟器实测过）。
 - 前提是原图必须是 JPEG（webp 塞不进 XMP 声明的主图格式）。图集里确实遇到 webp 时，退回成「图片 + 独立 mp4」，视频进 `Movies/NoWatermark`，不会丢数据。
 - 落盘前先把图片和视频都下载完整，因为 XMP 里的视频长度是写死的，没法边下边写。
 

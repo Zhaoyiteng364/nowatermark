@@ -58,6 +58,7 @@ object MotionPhoto {
         |  <rdf:Description rdf:about=""
         |    xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"
         |    xmlns:VCamera="http://ns.vivo.com/photos/1.0/camera/"
+        |    xmlns:OpCamera="http://ns.oplus.com/photos/1.0/camera/"
         |    GCamera:MotionPhoto="1"
         |    GCamera:MotionPhotoVersion="1"
         |    GCamera:MotionPhotoPresentationTimestampUs="0"
@@ -67,7 +68,11 @@ object MotionPhoto {
         |    GCamera:MicroVideoPresentationTimestampUs="0"
         |    VCamera:MotionPhoto="1"
         |    VCamera:MotionPhotoVersion="1"
-        |    VCamera:MotionPhotoPresentationTimestampUs="0">
+        |    VCamera:MotionPhotoPresentationTimestampUs="0"
+        |    OpCamera:MotionPhoto="1"
+        |    OpCamera:OLivePhotoVersion="2"
+        |    OpCamera:VideoLength="$videoLength"
+        |    OpCamera:MotionPhotoPrimaryPresentationTimestampUs="0">
         |   <Container:Directory xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/">
         |    <rdf:Seq>
         |     <rdf:li rdf:parseType="Resource">

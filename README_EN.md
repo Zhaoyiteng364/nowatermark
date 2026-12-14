@@ -69,7 +69,12 @@ clip is written next to the still under the same name, and both MediaStore rows 
   `GCamera:MotionPhoto="1"` plus a `Container:Directory` with two items (the primary `image/jpeg` and a
   `video/mp4` item whose byte length is written out). The complete mp4 is then appended after the JPEG data.
 - The result is one `.jpg`: galleries show it as a normal photo, and tapping "Motion" (or long-pressing)
-  plays the 1–3 second clip. Android 14+ system galleries and Google Photos read this XMP marker.
+  plays the 1–3 second clip. Google Photos shows it with a **Motion** button (verified on an emulator).
+- The same XMP packet also carries vendor-private namespaces, so one file satisfies several galleries at once:
+  OPPO/OnePlus/realme (ColorOS) read `OpCamera` (`http://ns.oplus.com/photos/1.0/camera/`) fields
+  `OLivePhotoVersion="2"`, `VideoLength` and `MotionPhotoPrimaryPresentationTimestampUs`; Xiaomi (HyperOS)
+  reads the legacy `MicroVideo` / `MicroVideoOffset` pair; Google relies on `GCamera:MotionPhoto` plus
+  `Container:Directory`.
 - The still must be a JPEG, since the XMP declares the primary item's MIME type. When Douyin only offers a
   webp still, the app falls back to "image + separate mp4" (clip goes to `Movies/NoWatermark`) instead of
   losing the clip.
