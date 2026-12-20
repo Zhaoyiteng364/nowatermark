@@ -3,7 +3,6 @@ package com.example.nowatermark.data
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
-import com.example.nowatermark.ui.ImageItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request

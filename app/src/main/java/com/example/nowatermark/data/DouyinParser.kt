@@ -7,6 +7,16 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 图集里的一张原图；动图（实况图）会额外带一条短视频地址。 */
+data class ImageItem(
+    val url: String,
+    val width: Int,
+    val height: Int,
+    val videoUrl: String? = null,
+) {
+    val isLivePhoto: Boolean get() = !videoUrl.isNullOrBlank()
+}
+
 data class VideoInfo(
     val awemeId: String,
     val title: String,
@@ -14,6 +24,8 @@ data class VideoInfo(
     val durationMs: Long,
     val coverUrl: String?,
     val playUrl: String,
+    /** 图文 / 图集的原图列表；普通视频为空。 */
+    val images: List<ImageItem> = emptyList(),
 )
 
 class ParseException(message: String) : Exception(message)
@@ -132,17 +144,35 @@ class DouyinParser(private val client: okhttp3.OkHttpClient = Http.client) {
         if (itemList == null || itemList.length() == 0) throw ParseException("作品不存在或已被作者删除。")
         val item = itemList.getJSONObject(0)
 
-        val video = item.optJSONObject("video") ?: throw ParseException("取不到视频信息。")
+        val title = item.optString("desc", "").ifBlank { "（无标题）" }
+        val author = item.optJSONObject("author")?.optString("nickname").orEmpty().ifBlank { "未知作者" }
+        val video = item.optJSONObject("video")
+        val cover = video?.optJSONObject("cover")?.let { firstUrl(it) }
+            ?: video?.optJSONObject("origin_cover")?.let { firstUrl(it) }
+
+        // 图文作品：分享页里也带 video 对象，但它的 play_addr 是一条空壳地址（返回 200、0 字节），
+        // 真正要下的是 images[] 里的原图。先认 images，别把它当视频去下。
+        val images = parseImageItems(item.optJSONArray("images"))
+        if (images.isNotEmpty()) {
+            return VideoInfo(
+                awemeId = item.optString("aweme_id", awemeId),
+                title = title,
+                author = author,
+                durationMs = 0L,
+                coverUrl = cover ?: images.firstOrNull()?.url,
+                playUrl = "",
+                images = images,
+            )
+        }
+
+        if (video == null) throw ParseException("取不到视频信息。")
         val playUrl = pickPlayUrl(video)
             ?: throw ParseException("取不到无水印地址。")
 
-        val cover = video.optJSONObject("cover")?.let { firstUrl(it) }
-            ?: video.optJSONObject("origin_cover")?.let { firstUrl(it) }
-
         return VideoInfo(
             awemeId = item.optString("aweme_id", awemeId),
-            title = item.optString("desc", "").ifBlank { "（无标题）" },
-            author = item.optJSONObject("author")?.optString("nickname").orEmpty().ifBlank { "未知作者" },
+            title = title,
+            author = author,
             durationMs = video.optLong("duration", 0L),
             coverUrl = cover,
             playUrl = playUrl,
@@ -180,4 +210,59 @@ class DouyinParser(private val client: okhttp3.OkHttpClient = Http.client) {
         }
         return null
     }
+}
+
+/**
+ * 图文 / 图集作品的 images[]（分享页和 aweme/detail 接口里结构一样）：
+ * 每项各带一组地址，url_list 是原图（无平台水印），download_url_list 是带「抖音号」角标的下载版，
+ * 所以优先 url_list；同一张图里给了 webp 和 jpeg 两份，优先 jpeg（兼容性最好）。
+ * 动图（实况图）的小视频可能挂在图片项的 video.play_addr / video.bit_rate[] 里。
+ */
+internal fun parseImageItems(arr: JSONArray?): List<ImageItem> {
+    if (arr == null) return emptyList()
+    val out = mutableListOf<ImageItem>()
+    val seen = mutableSetOf<String>()
+    for (i in 0 until arr.length()) {
+        val img = arr.optJSONObject(i) ?: continue
+        val clean = mutableListOf<String>()
+        val watermarked = mutableListOf<String>()
+        img.optJSONArray("url_list")?.let { list ->
+            for (j in 0 until list.length()) clean += list.optString(j)
+        }
+        img.optJSONArray("download_url_list")?.let { list ->
+            for (j in 0 until list.length()) watermarked += list.optString(j)
+        }
+        val url = clean.firstOrNull { it.startsWith("http") && isJpeg(it) }
+            ?: clean.firstOrNull { it.startsWith("http") }
+            ?: watermarked.firstOrNull { it.startsWith("http") && isJpeg(it) }
+            ?: watermarked.firstOrNull { it.startsWith("http") }
+            ?: continue
+        if (!seen.add(url)) continue
+        val w = img.optInt("width", img.optInt("image_width", 0))
+        val h = img.optInt("height", img.optInt("image_height", 0))
+        out += ImageItem(url, w, h, livePhotoUrl(img))
+    }
+    return out
+}
+
+private fun livePhotoUrl(img: JSONObject): String? {
+    val video = img.optJSONObject("video") ?: return null
+    fun fromAddr(addr: JSONObject?): String? = addr?.optJSONArray("url_list")?.let { list ->
+        (0 until list.length()).map { list.optString(it) }.firstOrNull { it.startsWith("http") }
+    }
+    fromAddr(video.optJSONObject("play_addr"))?.let { return it }
+    fromAddr(video)?.let { return it }
+    val bitRates = video.optJSONArray("bit_rate")
+    if (bitRates != null) {
+        val best = (0 until bitRates.length())
+            .mapNotNull { bitRates.optJSONObject(it)?.optJSONObject("play_addr") }
+            .maxByOrNull { it.optLong("data_size") }
+        fromAddr(best)?.let { return it }
+    }
+    return null
+}
+
+private fun isJpeg(url: String): Boolean {
+    val path = url.substringBefore('?').lowercase()
+    return path.endsWith(".jpeg") || path.endsWith(".jpg")
 }

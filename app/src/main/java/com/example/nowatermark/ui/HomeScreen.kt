@@ -54,6 +54,7 @@ import com.example.nowatermark.BuildConfig
 import com.example.nowatermark.data.DouyinParser
 import com.example.nowatermark.data.HistoryStore
 import com.example.nowatermark.data.Http
+import com.example.nowatermark.data.ImageItem
 import com.example.nowatermark.data.VideoDownloader
 import com.example.nowatermark.data.VideoInfo
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +86,9 @@ fun HomeScreen() {
     var chosen by remember { mutableIntStateOf(0) }
     var images by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
     var imageDone by remember { mutableIntStateOf(0) }
+    // 免签名分享页已经先拿到一份结果（图文是原图，视频是默认画质直链），
+    // 先摆上兜底；WebView 拿到 detail（动图视频 / 多档画质）后再决定用哪份
+    var fallbackInfo by remember { mutableStateOf<VideoInfo?>(null) }
 
     fun startParse(textOverride: String? = null) {
         val text = (textOverride ?: input).trim()
@@ -112,18 +116,25 @@ fun HomeScreen() {
             images = emptyList()
             imageDone = 0
             progress = 0
-            // 1. 先试免签名的页面解析：抖音哪天放开了就直接走这条，最快
+            fallbackInfo = null
+            // 1. 先试免签名的分享页解析，拿到的结果先摆上兜底：
+            //    图文是原图列表；视频是默认画质直链（时长、封面也一并有了）
             val fast = runCatching { parser.parse(text) }.getOrNull()
             if (fast != null) {
+                fallbackInfo = fast
                 qualities = emptyList()
+                images = fast.images
+                imageDone = 0
                 info = fast
-                parsing = false
-                return@launch
             }
-            // 2. 拿作品 ID，交给官方播放页那个 WebView 去取无水印直链
+            // 2. 再开 WebView 去拿 detail：
+            //    图文——动图（实况）的小视频只有 detail 接口才有，拿到就换成带视频的那份，拿不到就用分享页几张静态图；
+            //    视频——多档清晰度（原画/1080P…）也是 detail 才有，拿到就换成带画质选项的那份，拿不到就用兜底直链
             val id = awemeIdOf(text) ?: runCatching { parser.resolveId(text) }.getOrNull()
             if (id == null) {
-                error = "没从这段文字里认出抖音链接。在抖音里点「分享 → 复制链接」，整段粘进来。"
+                if (fast == null) {
+                    error = "没从这段文字里认出抖音链接。在抖音里点「分享 → 复制链接」，整段粘进来。"
+                }
                 parsing = false
                 return@launch
             }
@@ -135,21 +146,57 @@ fun HomeScreen() {
         val resolvedId = webTask
         webTask = null
         parsing = false
+        val fallback = fallbackInfo
+        fallbackInfo = null
         if (result == null) {
-            error = "这次没取到视频地址，稍后重试一次。"
+            // WebView 没拿到东西：有兜底就用兜底，没有才报错
+            if (fallback == null) error = "这次没取到视频地址，稍后重试一次。"
             return
         }
-        qualities = result.qualities
+        // 分享页判定是图文的，绝不能再按视频去下（那条 play_addr 是空壳，下下来 0 字节）
+        if (fallback != null && fallback.images.isNotEmpty()) {
+            if (result.images.isNotEmpty()) {
+                images = result.images
+                imageDone = 0
+                info = fallback.copy(images = result.images)
+            }
+            return
+        }
+        if (result.images.isNotEmpty()) {
+            // 分享页没认出图文、detail 认出来了：以 detail 为准
+            qualities = emptyList()
+            images = result.images
+            imageDone = 0
+            info = VideoInfo(
+                awemeId = awemeIdOf(input) ?: resolvedId ?: System.currentTimeMillis().toString(),
+                title = result.title,
+                author = result.author,
+                durationMs = 0L,
+                coverUrl = null,
+                playUrl = "",
+                images = result.images,
+            )
+            return
+        }
+        val videoFallback = fallback?.takeIf { it.images.isEmpty() }
+        val options = result.qualities.ifEmpty {
+            videoFallback?.playUrl?.takeIf { it.isNotBlank() }
+                ?.let { listOf(QualityOption("原画", "分享页直链", it)) }
+                .orEmpty()
+        }
+        qualities = options
         chosen = 0
-        images = result.images
+        images = emptyList()
         imageDone = 0
         info = VideoInfo(
             awemeId = awemeIdOf(input) ?: resolvedId ?: System.currentTimeMillis().toString(),
-            title = result.title,
-            author = result.author,
-            durationMs = 0L,
-            coverUrl = null,
-            playUrl = result.qualities.firstOrNull()?.url.orEmpty(),
+            title = result.title.takeUnless { it == "抖音视频" || it == "抖音图文" || it.isBlank() }
+                ?: videoFallback?.title.orEmpty().ifBlank { result.title },
+            author = result.author.takeUnless { it == "抖音" || it.isBlank() }
+                ?: videoFallback?.author.orEmpty().ifBlank { result.author },
+            durationMs = videoFallback?.durationMs ?: 0L,
+            coverUrl = videoFallback?.coverUrl,
+            playUrl = options.firstOrNull()?.url ?: videoFallback?.playUrl.orEmpty(),
         )
     }
 
@@ -307,7 +354,11 @@ fun HomeScreen() {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "正在打开抖音官方播放页提取直链，大约 3–10 秒…",
+                            text = if (fallbackInfo?.images?.isNotEmpty() == true) {
+                                "正在确认有没有动图（实况）视频，大约 3–10 秒…"
+                            } else {
+                                "正在打开抖音官方播放页提取各档画质，大约 3–10 秒…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

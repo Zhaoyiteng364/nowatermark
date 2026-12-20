@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.nowatermark.data.Http
+import com.example.nowatermark.data.ImageItem
+import com.example.nowatermark.data.parseImageItems
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Request
@@ -36,16 +38,6 @@ data class QualityOption(
     val detail: String,
     val url: String,
 )
-
-/** 图集里的一张原图；动图（实况图）会额外带一条短视频地址。 */
-data class ImageItem(
-    val url: String,
-    val width: Int,
-    val height: Int,
-    val videoUrl: String? = null,
-) {
-    val isLivePhoto: Boolean get() = !videoUrl.isNullOrBlank()
-}
 
 data class GrabResult(
     val title: String,
@@ -234,64 +226,14 @@ private fun mirrorRequest(request: WebResourceRequest): Triple<Int, String, Map<
 }
 
 /**
- * 图文 / 图集作品的原图列表。
- * detail 里的 images[] 每项各带一组地址：url_list 是原图（无平台水印），
- * download_url_list 是带「抖音号」角标的下载版，所以优先 url_list。
+ * 图文 / 图集作品的原图列表（detail 接口的 aweme_detail.images），
+ * 具体挑地址的规则和分享页解析共用 [parseImageItems]。
+ * detail 里动图项会多一个 video 字段，所以这里能带上动图的小视频地址。
  */
 private fun parseImages(jsonText: String): List<ImageItem> {
     val detail = runCatching { JSONObject(jsonText).optJSONObject("aweme_detail") }.getOrNull()
         ?: return emptyList()
-    val arr = detail.optJSONArray("images") ?: return emptyList()
-    val out = mutableListOf<ImageItem>()
-    val seen = mutableSetOf<String>()
-    for (i in 0 until arr.length()) {
-        val img = arr.optJSONObject(i) ?: continue
-        val clean = mutableListOf<String>()
-        val watermarked = mutableListOf<String>()
-        img.optJSONArray("url_list")?.let { list ->
-            for (j in 0 until list.length()) clean += list.optString(j)
-        }
-        img.optJSONArray("download_url_list")?.let { list ->
-            for (j in 0 until list.length()) watermarked += list.optString(j)
-        }
-        // 同一张图 url_list 里给了 webp 和 jpeg 两份，优先 jpeg（体积更大、兼容性最好）
-        val url = clean.firstOrNull { it.startsWith("http") && isJpeg(it) }
-            ?: clean.firstOrNull { it.startsWith("http") }
-            ?: watermarked.firstOrNull { it.startsWith("http") }
-            ?: continue
-        if (!seen.add(url)) continue
-        val w = img.optInt("width", img.optInt("image_width", 0))
-        val h = img.optInt("height", img.optInt("image_height", 0))
-        out += ImageItem(url, w, h, livePhotoUrl(img))
-    }
-    return out
-}
-
-/**
- * 动图（实况图）的短视频地址。
- * 结构不固定：图片项里可能挂 video.play_addr，也可能挂在 video.bit_rate[] 里，
- * 甚至只有 video 自身的 url_list，所以逐个位置退让取第一条能用的 http 地址。
- */
-private fun livePhotoUrl(img: JSONObject): String? {
-    val video = img.optJSONObject("video") ?: return null
-    fun fromAddr(addr: JSONObject?): String? = addr?.optJSONArray("url_list")?.let { list ->
-        (0 until list.length()).map { list.optString(it) }.firstOrNull { it.startsWith("http") }
-    }
-    fromAddr(video.optJSONObject("play_addr"))?.let { return it }
-    fromAddr(video)?.let { return it }
-    val bitRates = video.optJSONArray("bit_rate")
-    if (bitRates != null) {
-        val best = (0 until bitRates.length())
-            .mapNotNull { bitRates.optJSONObject(it)?.optJSONObject("play_addr") }
-            .maxByOrNull { it.optLong("data_size") }
-        fromAddr(best)?.let { return it }
-    }
-    return null
-}
-
-private fun isJpeg(url: String): Boolean {
-    val path = url.substringBefore('?').lowercase()
-    return path.endsWith(".jpeg") || path.endsWith(".jpg")
+    return parseImageItems(detail.optJSONArray("images"))
 }
 
 /**
